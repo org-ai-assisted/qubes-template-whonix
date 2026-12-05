@@ -151,14 +151,16 @@ Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg"
 ## package stays unselectable (Pin-Priority -1), so neither the install loop below nor
 ## an OR-dependency / non-NotAutomatic local mirror can pull an unrelated backports
 ## package that would be orphaned once the source is removed. debsbom's own hard
-## dependencies are in trixie main, so this does not block them.
+## dependencies are in trixie main, so this does not block them. The pin matches the
+## backports Codename (n=); Debian backports' Release Suite is 'stable-backports', so
+## 'a=trixie-backports' would match nothing and the pin would silently not apply.
 [ -n "$debian_backports_temporary_apt_preferences" ] || debian_backports_temporary_apt_preferences="/etc/apt/preferences.d/debian_backports_build.pref"
 [ -n "$debian_backports_repository_preferences" ] || debian_backports_repository_preferences="Package: *
-Pin: release a=$debian_backports_repository_suite
+Pin: release n=$debian_backports_repository_suite
 Pin-Priority: -1
 
 Package: debsbom
-Pin: release a=$debian_backports_repository_suite
+Pin: release n=$debian_backports_repository_suite
 Pin-Priority: 500"
 
 if [ "${TEMPLATE_FLAVOR}" = "whonix-gateway" ]; then
@@ -210,6 +212,20 @@ if [ -n "$WHONIX_TBB_VERSION" ]; then
     echo "tbb_version=\"$WHONIX_TBB_VERSION\"" > "${INSTALL_DIR}/etc/torbrowser.d/80_template_builder_override.conf"
 fi
 
+## debsbom (trixie-backports, from the build-only source above) ships in the template
+## for the runtime derivative-sbom tool. Install it together with its CycloneDX backend
+## (python3-cyclonedx-lib, from trixie main) and WITHOUT recommends, so derivative-sbom
+## can generate a cdx SBOM while debsbom's heavy/backports-only recommends (spdx-tools,
+## networkx -> matplotlib/numpy/scipy, ...) are not pulled in and then orphaned when the
+## backports source is removed below. Direct apt-get, not aptInstall, to force recommends
+## off regardless of the builder default. No meta-package Depends: end-user apt could not
+## satisfy a backports-only dependency. MUST run BEFORE the whonix meta-package install
+## below: that install rewrites /etc/resolv.conf, after which this deb.debian.org download
+## would fail (see the Qubes issue note below).
+# shellcheck disable=SC2086,SC2154
+UWT_DEV_PASSTHROUGH="1" DEBIAN_FRONTEND="noninteractive" DEBIAN_PRIORITY="critical" DEBCONF_NOWARNINGS="yes" \
+    chroot_cmd $eatmydata_maybe apt-get "${APT_GET_OPTIONS[@]}" --no-install-recommends install debsbom python3-cyclonedx-lib
+
 ## https://github.com/QubesOS/qubes-issues/issues/9936#issuecomment-2852757837
 ## Once '/etc/resolv.conf' is modified, no further APT downloads are possible
 ## (without complex '/etc/resolv.conf' handling.)
@@ -218,18 +234,6 @@ fi
 # done
 
 aptInstall $whonix_meta_package_to_install
-
-## debsbom (trixie-backports, from the build-only source above) ships in the template
-## for the runtime derivative-sbom tool. Install it together with its CycloneDX backend
-## (python3-cyclonedx-lib, from trixie main) and WITHOUT recommends, so derivative-sbom
-## can generate a cdx SBOM while debsbom's heavy/backports-only recommends (spdx-tools,
-## networkx -> matplotlib/numpy/scipy, ...) are not pulled in and then orphaned when the
-## backports source is removed below. Direct apt-get, not aptInstall, to force recommends
-## off regardless of the builder default. No meta-package Depends: end-user apt could not
-## satisfy a backports-only dependency.
-# shellcheck disable=SC2086,SC2154
-UWT_DEV_PASSTHROUGH="1" DEBIAN_FRONTEND="noninteractive" DEBIAN_PRIORITY="critical" DEBCONF_NOWARNINGS="yes" \
-    chroot_cmd $eatmydata_maybe apt-get "${APT_GET_OPTIONS[@]}" --no-install-recommends install debsbom python3-cyclonedx-lib
 
 uninstallQubesRepo
 
